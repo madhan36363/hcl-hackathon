@@ -1,0 +1,149 @@
+create database retaildatabase;
+create schema raw;
+create schema silver;
+create schema gold;
+
+USE SCHEMA RAW;
+
+CREATE OR REPLACE TABLE RAW.customers_raw (
+    customer_id STRING,
+    customer_name STRING,
+    email STRING,
+    phone STRING,
+    gender STRING,
+    age INT,
+    city STRING,
+    state STRING,
+    loyalty_tier STRING,
+    signup_date STRING,
+    status STRING
+);
+
+CREATE OR REPLACE TABLE RAW.sales_raw (
+    txn_id STRING,
+    customer_id STRING,
+    store_id STRING,
+    product_id STRING,
+    txn_timestamp STRING,
+    channel STRING,
+    payment_mode STRING,
+    quantity INT,
+    unit_price FLOAT,
+    discount_amount FLOAT,
+    total_amount FLOAT,
+    is_return BOOLEAN,
+    is_flagged BOOLEAN
+);
+
+CREATE OR REPLACE TABLE RAW.products_raw (
+    product_id STRING,
+    product_name STRING,
+    category STRING,
+    sub_category STRING,
+    brand STRING,
+    cost_price FLOAT,
+    selling_price FLOAT,
+    status STRING
+);
+
+CREATE OR REPLACE TABLE RAW.inventory_raw (
+    store_id STRING,
+    product_id STRING,
+    available_qty INT,
+    reorder_level INT,
+    last_restock_date STRING
+);
+
+USE SCHEMA SILVER;
+
+CREATE OR REPLACE TABLE SILVER.customers_clean AS
+SELECT DISTINCT
+    customer_id,
+    COALESCE(customer_name, 'Unknown') AS customer_name,
+    COALESCE(email, 'no_email@example.com') AS email,
+    phone,
+    gender,
+    age,
+    INITCAP(city) AS city,
+    INITCAP(state) AS state,
+    loyalty_tier,
+    TRY_TO_DATE(signup_date) AS signup_date,
+    status
+FROM RAW.customers_raw;
+
+CREATE OR REPLACE TABLE SILVER.sales_clean AS
+SELECT
+    txn_id,
+    customer_id,
+    store_id,
+    product_id,
+    TRY_TO_TIMESTAMP(txn_timestamp) AS txn_timestamp,
+    channel,
+    payment_mode,
+    quantity,
+    unit_price,
+    COALESCE(discount_amount, 0) AS discount_amount,
+    COALESCE(total_amount, 0) AS total_amount,
+    is_return,
+    is_flagged
+FROM RAW.sales_raw
+WHERE TRY_TO_TIMESTAMP(txn_timestamp) IS NOT NULL;
+
+CREATE OR REPLACE TABLE SILVER.products_clean AS
+SELECT DISTINCT
+    product_id,
+    UPPER(product_name) AS product_name,
+    category,
+    sub_category,
+    brand,
+    cost_price,
+    selling_price,
+    status
+FROM RAW.products_raw;
+
+CREATE OR REPLACE TABLE SILVER.inventory_clean AS
+SELECT
+    store_id,
+    product_id,
+    available_qty,
+    reorder_level,
+    TRY_TO_DATE(last_restock_date) AS last_restock_date
+FROM RAW.inventory_raw;
+
+CREATE OR REPLACE TABLE GOLD.fact_sales AS
+SELECT
+    txn_id,
+    customer_id,
+    product_id,
+    store_id,
+    txn_timestamp,
+    quantity,
+    unit_price,
+    discount_amount,
+    total_amount,
+    is_return,
+    is_flagged
+FROM SILVER.sales_clean;
+
+CREATE OR REPLACE TABLE GOLD.dim_customers AS
+SELECT * FROM SILVER.customers_clean;
+
+CREATE OR REPLACE TABLE GOLD.dim_products AS
+SELECT * FROM SILVER.products_clean;
+
+CREATE OR REPLACE TABLE GOLD.dim_store AS
+SELECT DISTINCT
+    store_id,
+    channel
+FROM SILVER.sales_clean;
+
+CREATE OR REPLACE TABLE GOLD.dim_date AS
+SELECT DISTINCT
+    DATE(txn_timestamp) AS date,
+    YEAR(txn_timestamp) AS year,
+    MONTH(txn_timestamp) AS month,
+    DAY(txn_timestamp) AS day
+FROM SILVER.sales_clean;
+
+CREATE OR REPLACE TABLE GOLD.fact_inventory AS
+SELECT * FROM SILVER.inventory_clean;
